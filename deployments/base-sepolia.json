@@ -342,5 +342,17 @@
       "retiredAt": "2026-10-04",
       "notes": "UI exits only. Existing NFT holdings, reserves and withdrawal credits remain unchanged at this immutable address."
     }
-  ]
+  ],
+  "computePayments": {
+    "address": "0x5A712ed4A5BB8C8AE6da1f6D0BDB98dF68A27dAF",
+    "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "treasury": "0xE48840eD6678218Bd21dF2671b98bCF23de661b9",
+    "feeBps": 500,
+    "withdrawDelaySeconds": 86400,
+    "eip712": {
+      "name": "VIMS ComputePayments",
+      "version": "1"
+    },
+    "notes": "Compute swarm payments, separate from agent services: payers deposit once, sign cumulative vouchers per (payee, channel = server identity), payees redeem; 5% to treasury. Immutable; owner sets treasury and fee (cap 5%)."
+  }
 }
