@@ -7,7 +7,7 @@ import "../src/ComputePayments.sol";
 
 /**
  * Deploys ComputePayments: payments for the compute swarm's model layers,
- * separate from agent services. Fee 5% to the treasury.
+ * separate from agent services. Fee 20% to the treasury.
  *
  *   DEPLOYER_PRIVATE_KEY, USDC, TREASURY
  */
@@ -17,9 +17,9 @@ contract DeployComputePayments is Script {
         IERC20 usdc = IERC20(vm.envAddress("USDC"));
         address treasury = vm.envAddress("TREASURY");
         vm.startBroadcast(pk);
-        pay = new ComputePayments(usdc, treasury, 500, vm.addr(pk));
+        pay = new ComputePayments(usdc, treasury, 2000, vm.addr(pk));
         vm.stopBroadcast();
-        require(address(pay.token()) == address(usdc) && pay.treasury() == treasury && pay.feeBps() == 500, "config");
+        require(address(pay.token()) == address(usdc) && pay.treasury() == treasury && pay.feeBps() == 2000, "config");
         console.log("ComputePayments:", address(pay));
     }
 }

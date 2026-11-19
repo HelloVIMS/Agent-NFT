@@ -179,7 +179,7 @@ contract ComputePaymentsTest is Test {
         pay.setFeeBps(100);
         vm.prank(owner);
         vm.expectRevert(ComputePayments.FeeTooHigh.selector);
-        pay.setFeeBps(501);
+        pay.setFeeBps(2001);
         vm.prank(owner);
         pay.setFeeBps(0);
         bytes memory sig6 = voucher(payerKey, serverA, 1_000_000);

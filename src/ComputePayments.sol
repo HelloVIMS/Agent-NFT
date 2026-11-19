@@ -45,7 +45,7 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
         return "ComputePayments";
     }
 
-    uint16 public constant MAX_FEE_BPS = 500;
+    uint16 public constant MAX_FEE_BPS = 2000;
     uint64 public constant WITHDRAW_DELAY = 1 days;
 
     bytes32 public constant VOUCHER_TYPEHASH = keccak256("Voucher(address payer,address payee,bytes32 channel,uint256 cumulative)");
