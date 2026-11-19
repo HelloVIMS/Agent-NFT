@@ -208,4 +208,95 @@ contract ComputePaymentsTest is Test {
         assertEq(usdc.balanceOf(address(pay)), 5_000_000 - ca - cb - amount);
         assertEq(usdc.balanceOf(serverA) + usdc.balanceOf(serverB) + usdc.balanceOf(treasury), ca + cb);
     }
+
+    // ─── delegates ──────────────────────────────────────────────────────
+
+    uint256 delegateKey = 0xDE1E6A7E;
+
+    function delegateVoucher(address payee, uint256 cumulative) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(delegateKey, pay.voucherDigest(payer, payee, CH, cumulative));
+        return abi.encodePacked(r, s, v);
+    }
+
+    function testADelegateSpendsUpToItsCapAndNoFurther() public {
+        address delegate = vm.addr(delegateKey);
+        // an unknown key's voucher is just a bad signature
+        bytes memory unknown = delegateVoucher(serverA, 100_000);
+        vm.prank(serverA);
+        vm.expectRevert(ComputePayments.BadSignature.selector);
+        pay.redeem(payer, CH, 100_000, unknown);
+
+        vm.prank(payer);
+        pay.setDelegate(delegate, 1_000_000, uint64(block.timestamp + 7 days));
+        bytes memory first = delegateVoucher(serverA, 600_000);
+        vm.prank(serverA);
+        assertEq(pay.redeem(payer, CH, 600_000, first), 600_000);
+        (uint256 bal,,) = pay.accountOf(payer);
+        assertEq(bal, 4_400_000);
+        (, uint256 spent,) = pay.delegations(payer, delegate);
+        assertEq(spent, 600_000);
+
+        // the cap counts across payees
+        bytes memory over = delegateVoucher(serverB, 500_000);
+        bytes memory within = delegateVoucher(serverB, 400_000);
+        vm.prank(serverB);
+        vm.expectRevert(ComputePayments.DelegationExceeded.selector);
+        pay.redeem(payer, CH, 500_000, over);
+        vm.prank(serverB);
+        pay.redeem(payer, CH, 400_000, within);
+
+        // the payer's own vouchers are not bound by a delegate's cap
+        bytes memory own = voucher(payerKey, serverB, 2_000_000);
+        vm.prank(serverB);
+        pay.redeem(payer, CH, 2_000_000, own);
+    }
+
+    function testADelegationExpiresAndOnlyGrowsUntilRevoked() public {
+        address delegate = vm.addr(delegateKey);
+        uint64 until = uint64(block.timestamp + 7 days);
+        vm.startPrank(payer);
+        pay.setDelegate(delegate, 1_000_000, until);
+        vm.expectRevert(ComputePayments.DelegationReduced.selector);
+        pay.setDelegate(delegate, 500_000, until);
+        vm.expectRevert(ComputePayments.DelegationReduced.selector);
+        pay.setDelegate(delegate, 1_000_000, until - 1);
+        pay.setDelegate(delegate, 2_000_000, until + 1 days);
+        // revoking leaves a day for servers to redeem what was signed
+        pay.revokeDelegate(delegate);
+        vm.stopPrank();
+        (,, uint64 expires) = pay.delegations(payer, delegate);
+        assertEq(expires, uint64(block.timestamp) + pay.WITHDRAW_DELAY());
+
+        bytes memory sig = delegateVoucher(serverA, 300_000);
+        vm.warp(block.timestamp + 1 days - 1);
+        vm.prank(serverA);
+        pay.redeem(payer, CH, 300_000, sig);
+        bytes memory late = delegateVoucher(serverA, 400_000);
+        vm.warp(block.timestamp + 2);
+        vm.prank(serverA);
+        vm.expectRevert(ComputePayments.DelegationExpired.selector);
+        pay.redeem(payer, CH, 400_000, late);
+
+        // once expired it can be set afresh, but never below what was spent
+        vm.startPrank(payer);
+        vm.expectRevert(ComputePayments.DelegationReduced.selector);
+        pay.setDelegate(delegate, 100_000, uint64(block.timestamp + 1 days));
+        pay.setDelegate(delegate, 500_000, uint64(block.timestamp + 1 days));
+        vm.stopPrank();
+        vm.prank(serverA);
+        pay.redeem(payer, CH, 400_000, late);
+    }
+
+    function testAnyoneCanTopUpAPayer() public {
+        address friend = makeAddr("friend");
+        usdc.mint(friend, 1_000_000);
+        vm.startPrank(friend);
+        usdc.approve(address(pay), 1_000_000);
+        pay.depositFor(payer, 1_000_000);
+        vm.stopPrank();
+        (uint256 bal,,) = pay.accountOf(payer);
+        assertEq(bal, 6_000_000);
+        (uint256 theirs,,) = pay.accountOf(friend);
+        assertEq(theirs, 0);
+    }
 }

@@ -60,7 +60,19 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
         uint64 withdrawAt;      // 0: none pending
     }
 
+    /// @notice A key a payer lets sign vouchers on its behalf, up to `cap`
+    ///         in total and until `expires` — so an app can pay per request
+    ///         without the payer's wallet signing each one, and without
+    ///         anyone else holding the payer's funds.
+    struct Delegation {
+        uint256 cap;     // most the delegate's vouchers may ever move
+        uint256 spent;   // moved so far
+        uint64 expires;  // its vouchers are refused after this
+    }
+
     mapping(address => Account) public accounts;
+    /// @notice payer => delegate => what the delegate may spend.
+    mapping(address => mapping(address => Delegation)) public delegations;
     /// @notice Total of payer's vouchers already redeemed, per payee and channel.
     mapping(address => mapping(address => mapping(bytes32 => uint256))) public redeemed;
 
@@ -69,6 +81,7 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
     event WithdrawCancelled(address indexed payer);
     event Withdrawn(address indexed payer, uint256 amount, uint256 balance);
     event Redeemed(address indexed payer, address indexed payee, bytes32 indexed channel, uint256 cumulative, uint256 paid, uint256 fee);
+    event DelegateSet(address indexed payer, address indexed delegate, uint256 cap, uint64 expires);
     event TreasuryUpdated(address treasury);
     event FeeUpdated(uint16 feeBps);
 
@@ -80,6 +93,9 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
     error InsufficientBalance();
     error NoWithdrawal();
     error WithdrawalNotReady();
+    error DelegationReduced();
+    error DelegationExpired();
+    error DelegationExceeded();
 
     constructor(IERC20 token_, address treasury_, uint16 feeBps_, address owner_)
         Ownable(owner_)
@@ -100,6 +116,40 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
         Account storage a = accounts[msg.sender];
         a.balance += amount;
         emit Deposited(msg.sender, amount, a.balance);
+    }
+
+    /// @notice Add to another payer's balance (a top-up from any wallet).
+    function depositFor(address payer, uint256 amount) external nonReentrant {
+        if (payer == address(0)) revert ZeroAddress();
+        if (amount == 0) revert ZeroAmount();
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        Account storage a = accounts[payer];
+        a.balance += amount;
+        emit Deposited(payer, amount, a.balance);
+    }
+
+    /// @notice Let `delegate` sign vouchers for msg.sender: at most `cap`
+    ///         in total, until `expires`. Only ever raises: a cap or expiry
+    ///         below the current one reverts (use revokeDelegate), so a
+    ///         server holding the delegate's vouchers is never undercut.
+    function setDelegate(address delegate, uint256 cap, uint64 expires) external {
+        if (delegate == address(0) || delegate == msg.sender) revert ZeroAddress();
+        Delegation storage d = delegations[msg.sender][delegate];
+        // an expired delegation starts over; a live one only grows
+        if (d.expires >= block.timestamp && (cap < d.cap || expires < d.expires)) revert DelegationReduced();
+        if (cap < d.spent) revert DelegationReduced();
+        d.cap = cap;
+        d.expires = expires;
+        emit DelegateSet(msg.sender, delegate, cap, expires);
+    }
+
+    /// @notice End a delegation. Like a withdrawal it takes WITHDRAW_DELAY,
+    ///         so servers can redeem vouchers the delegate already signed.
+    function revokeDelegate(address delegate) external {
+        Delegation storage d = delegations[msg.sender][delegate];
+        uint64 end = uint64(block.timestamp) + WITHDRAW_DELAY;
+        if (d.expires > end) d.expires = end;
+        emit DelegateSet(msg.sender, delegate, d.cap, d.expires);
     }
 
     /// @notice Announce a withdrawal of `amount`; it can be taken after
@@ -162,10 +212,23 @@ contract ComputePayments is VimsProvenance, Ownable2Step, ReentrancyGuard, EIP71
     }
 
     function _redeem(address payer, address payee, bytes32 channel, uint256 cumulative, bytes calldata signature) internal returns (uint256) {
-        if (!SignatureChecker.isValidSignatureNow(payer, voucherDigest(payer, payee, channel, cumulative), signature)) revert BadSignature();
+        bytes32 digest = voucherDigest(payer, payee, channel, cumulative);
+        // the payer's own signature, or one of its delegates'
+        address delegate;
+        if (!SignatureChecker.isValidSignatureNow(payer, digest, signature)) {
+            (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, signature);
+            if (err != ECDSA.RecoverError.NoError || signer == address(0) || delegations[payer][signer].expires == 0) revert BadSignature();
+            delegate = signer;
+        }
         uint256 done = redeemed[payer][payee][channel];
         if (cumulative <= done) revert NothingToRedeem();
         uint256 due = cumulative - done;
+        if (delegate != address(0)) {
+            Delegation storage d = delegations[payer][delegate];
+            if (block.timestamp > d.expires) revert DelegationExpired();
+            if (d.spent + due > d.cap) revert DelegationExceeded();
+            d.spent += due;
+        }
         Account storage a = accounts[payer];
         if (due > a.balance) revert InsufficientBalance();
         a.balance -= due;
