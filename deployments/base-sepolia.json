@@ -354,5 +354,18 @@
       "version": "1"
     },
     "notes": "Compute swarm payments, separate from agent services: payers deposit once, sign cumulative vouchers per (payee, channel = server identity), payees redeem; 20% to treasury. Immutable; owner sets treasury and fee (cap 20%)."
+  },
+  "jobEscrow": {
+    "address": "0xDf48168235cc4a97BE29ebaC93675d743920dd72",
+    "deployedAt": "2026-11-21",
+    "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "treasury": "0xE48840eD6678218Bd21dF2671b98bCF23de661b9",
+    "feeBps": 250,
+    "arbiterTimeoutSeconds": 2592000,
+    "eip712": {
+      "name": "VIMS JobEscrow",
+      "version": "1"
+    },
+    "notes": "Pay for a job given through VIMS Match, held between payer, worker and the arbiter they agreed to: milestones, delivery then silence pays, missed deadline refunds, a dispute is settled by the arbiter's signed Ruling(bytes32 job,uint256 toWorker). 2.5% of what workers are paid to treasury. Immutable; owner sets treasury and fee (cap 10%)."
   }
 }
