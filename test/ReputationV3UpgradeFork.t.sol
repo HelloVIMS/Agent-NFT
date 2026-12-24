@@ -18,7 +18,7 @@ interface IUSDCFork { function balanceOf(address) external view returns (uint256
 contract ReputationV3UpgradeFork is Test {
     AgentReputationRegistry constant REP = AgentReputationRegistry(0x5563EE2939F6839CE82B3cA6E50AA285e8d1C316);
     AgentX402Receiver constant RECV = AgentX402Receiver(0xd180DC89270Df505F5d4B7B36e83318f330014A7);
-    AgentCollectionFactory constant FACTORY = AgentCollectionFactory(0x6B182188269208533Ed95B7C2b83240f21fA7f12);
+    AgentCollectionFactory constant FACTORY = AgentCollectionFactory(0x0c8b852aA1392076F93E92ed2a19E4ba1cEF0A8a);
     address constant USDC = 0x036CbD53842c5426634e7929541eC2318f3dCF7e;
     // Base Sepolia USDC's EIP-3009 domain is checked on-chain, so the buyer
     // signs for real: the deal() below funds that key's address.
@@ -28,6 +28,7 @@ contract ReputationV3UpgradeFork is Test {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
         if (bytes(rpc).length == 0) return;
         vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532, "Base Sepolia only");
 
         uint256 n = REP.eraCount(241);
         bytes memory before = _snapshot(n);
@@ -66,6 +67,21 @@ contract ReputationV3UpgradeFork is Test {
         vm.prank(buyer);
         REP.giveFeedback(ref, 1, 0, "x402", "fork-read", "");
         assertEq(REP.eraStats(ref, 0).feedbackCount, 1, "buyer rated");
+        vm.startPrank(buyer);
+        vm.expectRevert(bytes("Already gave feedback"));
+        REP.giveFeedback(ref, -1, 0, "synthetic", "fork-read", "");
+        REP.revokeFeedback(ref);
+        assertEq(REP.eraStats(ref, 0).feedbackCount, 0);
+        REP.giveFeedback(ref, -1, 0, "synthetic", "fork-read", "");
+        vm.stopPrank();
+        assertEq(REP.eraStats(ref, 0).feedbackSum, -1);
+        vm.prank(creator);
+        AgentCollectionImpl(col).transferFrom(creator, makeAddr("second-owner"), id);
+        assertEq(REP.currentEra(ref), 1);
+        vm.prank(buyer);
+        vm.expectRevert(AgentReputationRegistry.NotAPayingClient.selector);
+        REP.giveFeedback(ref, 1, 0, "synthetic", "fork-read", "");
+        assertEq(REP.eraStats(ref, 0).feedbackSum, -1, "old rating preserved");
     }
 
     function _snapshot(uint256 n) internal view returns (bytes memory) {
