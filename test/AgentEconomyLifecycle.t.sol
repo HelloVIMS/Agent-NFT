@@ -151,6 +151,45 @@ contract AgentEconomyLifecycle is Test {
         assertEq(usdc.balanceOf(creator) - preCreator, gross * 9900 / 10_000, "creator+agent cut");
     }
 
+    function test_Lifecycle_PauseRepriceTransferAndRetire() public {
+        uint256 id = _mintAgent("Atlas Survey");
+        bytes32 sid = keccak256("trail-guide");
+        address successor = makeAddr("successor");
+        uint256 starting = usdc.balanceOf(payer);
+        _register(id, sid, 10_000);
+        _pay(id, sid, bytes32(uint256(1)));
+
+        vm.prank(creator);
+        x402.updateService(id, sid, 10_000, false);
+        vm.expectRevert(AgentX402Receiver.ServiceInactive.selector);
+        x402.payForService(id, sid, payer, 0, DEADLINE, bytes32(uint256(2)), 0, 0, 0, 0, 0, 0);
+        assertEq(usdc.balanceOf(payer), starting - 10_000);
+
+        vm.prank(creator);
+        registry.transferFrom(creator, successor, id);
+        assertFalse(x402.getService(id, sid).active);
+        vm.expectRevert(AgentX402Receiver.NotOwner.selector);
+        vm.prank(creator);
+        x402.updateService(id, sid, 1, true);
+
+        vm.prank(successor);
+        x402.updateService(id, sid, 25_000, true);
+        (, uint256 fee, uint256 royalty, uint256 proceeds) = x402.quoteSplit(id, sid);
+        uint256 creatorBefore = usdc.balanceOf(creator);
+        uint256 treasuryBefore = usdc.balanceOf(treasury);
+        _pay(id, sid, bytes32(uint256(2)));
+        assertEq(usdc.balanceOf(payer), starting - 35_000);
+        assertEq(usdc.balanceOf(successor), proceeds);
+        assertEq(usdc.balanceOf(creator) - creatorBefore, royalty);
+        assertEq(usdc.balanceOf(treasury) - treasuryBefore, fee);
+
+        vm.prank(successor);
+        x402.updateService(id, sid, 25_000, false);
+        vm.expectRevert(AgentX402Receiver.ServiceInactive.selector);
+        x402.payForService(id, sid, payer, 0, DEADLINE, bytes32(uint256(3)), 0, 0, 0, 0, 0, 0);
+        assertEq(usdc.balanceOf(payer), starting - 35_000);
+    }
+
     function test_Lifecycle_DeactivateDoesNotBurn() public {
         uint256 agentId = _mintAgent("DeactivateBot");
 
