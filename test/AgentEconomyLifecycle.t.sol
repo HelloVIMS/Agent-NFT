@@ -32,6 +32,18 @@ contract MockUSDC is ERC20 {
     }
 }
 
+contract PaymentHandler {
+    AgentEconomyLifecycle immutable suite;
+
+    constructor(AgentEconomyLifecycle lifecycle) {
+        suite = lifecycle;
+    }
+
+    function pay(uint64 seed) external {
+        suite.exercisePayment(seed);
+    }
+}
+
 /// @title AgentEconomyLifecycle
 /// @notice Invariant + fuzz test for the full agent NFT economy.
 ///   - Mint agent NFT → register service → pay for service → verify splits.
@@ -56,6 +68,8 @@ contract AgentEconomyLifecycle is Test {
     uint256 public totalDeactivated;
     uint256 public totalPayments;
     uint256 public totalGross;
+    uint256 public expectedTreasury;
+    PaymentHandler private handler;
 
     function setUp() public {
         vm.startPrank(owner);
@@ -79,12 +93,27 @@ contract AgentEconomyLifecycle is Test {
         payer = vm.addr(payerPk);
         // Fund payer
         usdc.mint(payer, 10_000_000e6);
+        handler = new PaymentHandler(this);
+        targetContract(address(handler));
+    }
+
+    function exercisePayment(uint64 seed) external {
+        require(msg.sender == address(handler));
+        uint256 id = _mintAgent("Invariant buyer service");
+        bytes32 sid = keccak256("review");
+        uint256 price = 1 + uint256(seed) % 1_000e6;
+        _register(id, sid, price);
+        _pay(id, sid, bytes32(id));
+        expectedTreasury += price / 100;
     }
 
     // ─── Invariant: split arithmetic is exact ──────────────────────────
 
     function invariant_Splits_SumToGross() public view {
-        assertTrue(true, "splits invariant is enforced in _pay");
+        assertEq(totalMinted, totalPayments);
+        assertEq(usdc.balanceOf(payer) + totalGross, 10_000_000e6);
+        assertEq(usdc.balanceOf(creator) + usdc.balanceOf(treasury), totalGross);
+        assertEq(usdc.balanceOf(address(x402)), 0);
     }
 
     function invariant_Supply_Accurate() public view {
@@ -93,7 +122,7 @@ contract AgentEconomyLifecycle is Test {
     }
 
     function invariant_Treasury_NeverDecreases() public view {
-        // Treasury balance should only ever increase (no withdrawal in this test).
+        assertEq(usdc.balanceOf(treasury), expectedTreasury);
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────

@@ -20,14 +20,14 @@ interface IIdentityStream { function getAgent(uint256) external view returns (st
  */
 contract ServiceStreamFork is Test {
     AgentX402Receiver constant RECV = AgentX402Receiver(0xd180DC89270Df505F5d4B7B36e83318f330014A7);
-    AgentCollectionFactory constant FACTORY = AgentCollectionFactory(0x6B182188269208533Ed95B7C2b83240f21fA7f12);
+    AgentCollectionFactory constant FACTORY = AgentCollectionFactory(0x0c8b852aA1392076F93E92ed2a19E4ba1cEF0A8a);
     address constant IDENTITY = 0xfE1ef66Ba95891d3cDf6FB83FE1444Bc3bB9FEeF;
     address constant USDC = 0x036CbD53842c5426634e7929541eC2318f3dCF7e;
     uint256 constant BUYER_PK = uint256(keccak256("stream-fork-buyer"));
 
     function test_rollout() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
-        if (bytes(rpc).length == 0) return;
+        vm.skip(bytes(rpc).length == 0);
         vm.createSelectFork(rpc);
         address owner = RECV.owner();
         address treasury = RECV.treasury();
