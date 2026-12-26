@@ -142,6 +142,54 @@ contract AgentServiceStreamTest is StreamFixture {
         stream.cancel(id);
     }
 
+    function test_transferAfterWithdrawalMovesCancellationAndFutureProceeds() public {
+        bytes32 id = keccak256("transfer-mid-stream");
+        address nextOwner = makeAddr("nextOwner");
+        uint256 initial = usdc.balanceOf(payer);
+        _open(id);
+        vm.warp(block.timestamp + 2 days);
+        uint256 first = stream.withdraw(id);
+        assertEq(first, 2e6);
+        uint256 creatorBefore = usdc.balanceOf(creator);
+        vm.prank(creator);
+        registry.transferFrom(creator, nextOwner, agentId);
+        vm.prank(creator);
+        vm.expectRevert(AgentServiceStream.NotParty.selector);
+        stream.cancel(id);
+
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(nextOwner);
+        stream.cancel(id);
+        assertEq(_withdrawn(id), 3e6);
+        assertEq(usdc.balanceOf(creator) - creatorBefore, 100_000, "creator retains royalty only");
+        assertEq(usdc.balanceOf(nextOwner), 895_000, "new owner receives agent share");
+        assertEq(usdc.balanceOf(treasury), 15_000);
+        assertEq(usdc.balanceOf(payer), initial - 3e6);
+        assertEq(usdc.balanceOf(address(stream)), 0);
+    }
+
+    function test_repriceAndRetireCannotChangeOutstandingBuyerRefunds() public {
+        bytes32 first = keccak256("first-order");
+        bytes32 second = keccak256("second-order");
+        uint256 initial = usdc.balanceOf(payer);
+        _open(first);
+        _open(second);
+        vm.prank(creator);
+        x402.updateService(agentId, SID, PRICE * 2, false);
+        vm.warp(block.timestamp + MIN_COMMIT - 1);
+        vm.prank(payer);
+        stream.cancel(first);
+        assertEq(_withdrawn(first), PRICE / 30, "original minimum");
+        assertEq(usdc.balanceOf(address(stream)), PRICE, "other stream untouched");
+        vm.warp(block.timestamp + 1);
+        vm.prank(payer);
+        stream.cancel(second);
+        assertEq(_withdrawn(second), PRICE / 30, "exact boundary");
+        assertEq(usdc.balanceOf(payer), initial - 2 * (PRICE / 30));
+        assertEq(_sellerTake(), 2 * (PRICE / 30));
+        assertEq(usdc.balanceOf(address(stream)), 0);
+    }
+
     function test_cancelBySigIsTheBuyersCancel() public {
         bytes32 id = keccak256("s7");
         _open(id);
