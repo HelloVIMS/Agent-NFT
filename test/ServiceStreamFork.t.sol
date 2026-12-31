@@ -9,6 +9,8 @@ import {AgentCollectionFactory} from "../src/AgentCollectionFactory.sol";
 import {AgentCollectionImpl} from "../src/AgentCollectionImpl.sol";
 import {IERC6551RegistryMinLib, AgentCollectionAtomicLib} from "../src/AgentCollectionAtomicLib.sol";
 import {CollectionAccountDeployment} from "../script/CollectionAccountDeployment.sol";
+import {AgentCollectionAccount} from "../src/AgentCollectionAccount.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface ICollectionAccountOwner { function owner() external view returns (address); }
 
@@ -50,19 +52,96 @@ contract ServiceStreamFork is Test {
         assertEq(ICollectionAccountOwner(account).owner(), buyer);
     }
 
-    function test_rollout() public {
+    // Exercise the published proxy and stream without replacing either in
+    // the fork. All balances are deltas because the contracts are shared.
+    function test_deployedCollectionSettlementAndWithdrawal() public {
+        _settleAfterSale(true);
+    }
+
+    function test_deployedOwnerSettlementAfterSale() public {
+        _settleAfterSale(false);
+    }
+
+    function _settleAfterSale(bool bind) private {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
         vm.skip(bytes(rpc).length == 0);
         vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
+        assertGt(AgentCollectionAtomicLib.TBA_IMPLEMENTATION.code.length, 0);
+        address creator = makeAddr("collection-creator");
+        address holder = makeAddr("new-holder");
+        address payer = vm.addr(BUYER_PK);
+        bytes32 sid = keccak256("post-sale");
+        IERC20 token = IERC20(USDC);
+        uint256 price = 1_000_013;
+        vm.startPrank(creator);
+        (, address col) = FACTORY.createCollection("Payment", "PAY", 5, 500, 500, "");
+        uint256 id = AgentCollectionImpl(col).mintAgentWithSVG("Service", "<svg/>", "");
+        address recipient = holder;
+        if (bind) {
+            recipient = IERC6551RegistryMinLib(AgentCollectionAtomicLib.ERC6551_REGISTRY).createAccount(
+                AgentCollectionAtomicLib.TBA_IMPLEMENTATION, keccak256("sale"), block.chainid, col, id
+            );
+            AgentCollectionImpl(col).setTBAAddress(id, recipient);
+        }
+        RECV.selfRegisterCollection(col);
+        RECV.registerServiceForNFT(col, id, sid, USDC, price);
+        AgentCollectionImpl(col).transferFrom(creator, holder, id);
+        vm.stopPrank();
+
+        (uint256 gross, uint256 fee, uint256 royalty, uint256 net) = RECV.quoteSplitForNFT(col, id, sid);
+        assertEq(gross, price);
+        assertEq(fee + royalty + net, price);
+        uint256 treasuryBefore = token.balanceOf(RECV.treasury());
+        uint256 receiverBefore = token.balanceOf(address(RECV));
+        deal(USDC, payer, price);
+        uint256 expiry = block.timestamp + 1 hours;
+        bytes32 nonce = keccak256("payment-after-transfer");
+        (uint8 cv, bytes32 cr, bytes32 cs) = vm.sign(
+            BUYER_PK, RECV.hashPaymentCommitmentForNFT(col, id, sid, USDC, price, nonce, expiry)
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(BUYER_PK, _authDigest(payer, price, expiry, nonce));
+        RECV.payForServiceForNFT(col, id, sid, payer, 0, expiry, nonce, v, r, s, cv, cr, cs);
+        assertEq(token.balanceOf(payer), 0);
+        assertEq(token.balanceOf(address(RECV)), receiverBefore);
+        assertEq(token.balanceOf(RECV.treasury()) - treasuryBefore, fee);
+        assertEq(token.balanceOf(creator), royalty);
+        assertEq(token.balanceOf(recipient), net);
+        if (bind) {
+            vm.prank(holder);
+            AgentCollectionAccount(payable(recipient)).execute(
+                USDC, 0, abi.encodeCall(IERC20.transfer, (holder, net)), 0
+            );
+            assertEq(token.balanceOf(recipient), 0);
+        }
+        assertEq(token.balanceOf(holder), net);
+    }
+
+    function test_rollout() public {
+        _streamLifecycle(true);
+    }
+
+    function test_deployedStreamTransferAndRefund() public {
+        _streamLifecycle(false);
+    }
+
+    function _streamLifecycle(bool rehearseUpgrade) private {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
+        vm.skip(bytes(rpc).length == 0);
+        vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
         address owner = RECV.owner();
         address treasury = RECV.treasury();
 
-        vm.startPrank(owner);
-        RECV.upgradeToAndCall(address(new AgentX402Receiver()), "");
-        AgentServiceStream stream = AgentServiceStream(address(new ERC1967Proxy(address(new AgentServiceStream()),
-            abi.encodeCall(AgentServiceStream.initialize, (address(RECV))))));
-        RECV.setServiceStream(address(stream));
-        vm.stopPrank();
+        AgentServiceStream stream = AgentServiceStream(address(RECV.serviceStream()));
+        if (rehearseUpgrade) {
+            vm.startPrank(owner);
+            RECV.upgradeToAndCall(address(new AgentX402Receiver()), "");
+            stream = AgentServiceStream(address(new ERC1967Proxy(address(new AgentServiceStream()),
+                abi.encodeCall(AgentServiceStream.initialize, (address(RECV))))));
+            RECV.setServiceStream(address(stream));
+            vm.stopPrank();
+        }
         address buyer = vm.addr(BUYER_PK);
 
         // 1. Immediate payment on #241's live service, split as quoted.
@@ -93,23 +172,34 @@ contract ServiceStreamFork is Test {
         vm.stopPrank();
 
         deal(USDC, buyer, 1_000_000);
+        uint256 heldBefore = IUSDCStream(USDC).balanceOf(address(stream));
+        treasuryBefore = IUSDCStream(USDC).balanceOf(treasury);
         bytes32 streamId = keccak256("streamed");
         vb = block.timestamp + 1 hours;
         (cv, cr, cs) = vm.sign(BUYER_PK, RECV.hashPaymentCommitmentForNFT(col, id, sid, USDC, 1_000_000, streamId, vb));
         (v, r, s) = vm.sign(BUYER_PK, _authDigest(buyer, 1_000_000, vb, streamId));
         RECV.payForServiceStreamed(col, id, sid, buyer, 0, vb, streamId, v, r, s, cv, cr, cs);
-        assertEq(IUSDCStream(USDC).balanceOf(address(stream)), 1_000_000, "held");
+        assertEq(IUSDCStream(USDC).balanceOf(address(stream)) - heldBefore, 1_000_000, "held");
 
         // 4 days in: the seller withdraws 40%; a guardian cancels for the buyer.
         vm.warp(block.timestamp + 4 days);
         assertEq(stream.withdraw(streamId), 400_000);
+        address nextOwner = makeAddr("stream-successor");
+        vm.prank(creator);
+        AgentCollectionImpl(col).transferFrom(creator, nextOwner, id);
         vm.warp(block.timestamp + 1 days);
         uint256 deadline = vm.getBlockTimestamp() + 1 hours;
         (v, r, s) = vm.sign(BUYER_PK, stream.cancelDigest(streamId, deadline));
         vm.prank(makeAddr("guardian"));
         stream.cancelBySig(streamId, deadline, abi.encodePacked(r, s, v));
         assertEq(IUSDCStream(USDC).balanceOf(buyer), 500_000, "5 unvested days back");
-        assertEq(IUSDCStream(USDC).balanceOf(address(stream)), 0);
+        assertEq(IUSDCStream(USDC).balanceOf(address(stream)), heldBefore);
+        assertEq(stream.withdrawable(streamId), 0);
+        assertEq(IUSDCStream(USDC).balanceOf(treasury) - treasuryBefore, 2_500);
+        // Creator keeps the 5% royalty on both legs; the last day's
+        // 94.5% service share belongs to the new owner.
+        assertEq(IUSDCStream(USDC).balanceOf(creator), 403_000);
+        assertEq(IUSDCStream(USDC).balanceOf(nextOwner), 94_500);
     }
 
     function _authDigest(address from, uint256 value, uint256 validBefore, bytes32 nonce) internal view returns (bytes32) {
