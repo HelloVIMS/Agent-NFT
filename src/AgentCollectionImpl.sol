@@ -304,22 +304,18 @@ contract AgentCollectionImpl is
         if (serviceBps > MAX_ROYALTY_BPS) revert InvalidValue();
 
         agentId = _nextTokenId++;
-        _writeAgentRecord(agentId, name_, agentURI, salesBps, serviceBps, true);
+        _writeAgentRecord(agentId, name_, agentURI, salesBps, serviceBps);
     }
 
     /// @dev Storage-write + hook + event block shared by the free
     ///      `registerAgentWithRoyalty` path and the paid `_executeMint` path.
-    ///      `forceSetTokenURI=true` always writes the URI (free path);
-    ///      `forceSetTokenURI=false` writes only when non-empty (paid path's
-    ///      generative-drop fallback). Centralising avoids the two paths
-    ///      drifting apart and keeps the impl under EIP-170.
+    ///      Both use the same metadata selection rules.
     function _writeAgentRecord(
         uint256 agentId,
         string calldata name_,
         string calldata agentURI,
         uint256 salesBps,
-        uint256 serviceBps,
-        bool /* unused, kept for ABI continuity */
+        uint256 serviceBps
     ) private {
         // Lock the metadata resolution mode at mint. Either an explicit
         // per-token URI was provided (ExplicitURI — enum default 0, no
@@ -451,8 +447,7 @@ contract AgentCollectionImpl is
         // the storage writes + before/after-mint hooks + events.
         _writeAgentRecord(
             agentId, name_, agentURI,
-            defaultSalesRoyaltyBps, defaultServiceRoyaltyBps,
-            /* forceSetTokenURI */ false
+            defaultSalesRoyaltyBps, defaultServiceRoyaltyBps
         );
 
         AgentCollectionPaymentLib.splitMintPayment(
@@ -604,8 +599,8 @@ contract AgentCollectionImpl is
 
     function setTBAAddress(uint256 agentId, address tbaAddress) external {
         if (ownerOf(agentId) != msg.sender) revert NotOwner();
-        if (tbaAddress == address(0)) revert InvalidAddress();
         if (agents[agentId].tbaAddress != address(0)) revert AlreadySet();
+        if (AgentCollectionAtomicLib.verifiedAccount(agentId, tbaAddress) == address(0)) revert InvalidAddress();
 
         agents[agentId].tbaAddress = tbaAddress;
         emit TBAAddressSet(agentId, tbaAddress);
@@ -649,9 +644,10 @@ contract AgentCollectionImpl is
         bool active,
         address owner
     ) {
-        if (_ownerOf(agentId) == address(0)) revert NotExists();
-        AgentMetadata memory agent = agents[agentId];
-        return (agent.name, agent.tbaAddress, agent.createdAt, agent.active, ownerOf(agentId));
+        owner = _ownerOf(agentId);
+        if (owner == address(0)) revert NotExists();
+        AgentMetadata storage agent = agents[agentId];
+        return (agent.name, agent.tbaAddress, agent.createdAt, agent.active, owner);
     }
 
     function totalSupply() external view returns (uint256) {
@@ -1256,14 +1252,12 @@ contract AgentCollectionImpl is
      * @param  name_      Agent display name.
      * @param  agentURI   Metadata URI (empty ⇒ generative path uses
      *                    `collectionBaseURI + tokenId + .json`).
-     * @param  tbaSalt    Reserved for a future collection-side TBA wiring
-     *                    leg. Currently unused.
+     * @param  tbaSalt    Salt for the collection's ERC-6551 account.
      * @param  serviceId  bytes32(0) to skip the service leg.
      * @param  token      ERC-20 (must be allowlisted on the receiver).
      * @param  price      Service price in `token` base units.
      * @return agentId    Newly minted token id.
-     * @return tba        Always address(0) in this iteration; reserved for
-     *                    the collection-side TBA leg follow-up.
+     * @return tba        The deployed or previously created ERC-6551 account.
      */
     function mintAgentWithFullStack(
         string calldata name_,

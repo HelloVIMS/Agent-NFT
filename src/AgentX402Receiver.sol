@@ -13,6 +13,7 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "./interfaces/IAgentIdentityRegistry.sol";
 import "./interfaces/IAgentNFTAdapter.sol";
 import "./interfaces/IERC3009.sol";
+import {AgentCollectionAtomicLib} from "./AgentCollectionAtomicLib.sol";
 
 /// @dev Minimal interface used by `selfRegisterCollection` to verify the
 ///      caller is the canonical creator of an NFT collection. Any contract
@@ -710,7 +711,7 @@ contract AgentX402Receiver is
             IAgentNFTAdapter ad = nftAdapters[nft];
             if (address(ad) == address(0)) revert AdapterNotSet();
             (creator, creatorBps) = ad.serviceRoyaltyOf(tokenId);
-            address tba = ad.tbaOf(tokenId);
+            address tba = AgentCollectionAtomicLib.resolveAccount(nft, tokenId, ad.tbaOf(tokenId));
             owner = ad.ownerOf(tokenId);
             agentRecipient = tba != address(0) ? tba : owner;
         }

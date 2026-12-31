@@ -51,6 +51,7 @@ contract AgentCollectionFullStackTest is Test {
     /// @dev Stub the two external addresses the lib reaches into. Returning
     ///      a deterministic predicted TBA lets us check the full state write.
     function _stubExternals(address predictedTBA) internal {
+        vm.etch(AgentCollectionAtomicLib.TBA_IMPLEMENTATION, hex"00");
         vm.mockCall(
             ERC6551_REGISTRY,
             abi.encodeWithSelector(IERC6551RegistryMinLib.createAccount.selector),

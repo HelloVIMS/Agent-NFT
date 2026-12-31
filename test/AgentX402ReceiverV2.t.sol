@@ -8,6 +8,7 @@ import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import "../src/AgentIdentityRegistry.sol";
 import "../src/AgentX402Receiver.sol";
 import "../src/interfaces/IAgentNFTAdapter.sol";
+import {CollectionAccountFixture} from "./CollectionAccountFixture.sol";
 
 /// @dev Minimal ERC-3009 USDC mock. Same shape as MockUSDC in the V1 test file
 ///      but lives in its own contract here to keep the two suites independent
@@ -83,7 +84,7 @@ contract MockCollectionNFT is ERC721, IAgentNFTAdapter, IMockCollectionCreator {
     }
 }
 
-contract AgentX402ReceiverV2Test is Test {
+contract AgentX402ReceiverV2Test is CollectionAccountFixture {
     AgentIdentityRegistry public registry;
     AgentX402Receiver     public x402;
     MockUSDC2             public usdc;
@@ -277,7 +278,7 @@ contract AgentX402ReceiverV2Test is Test {
     }
 
     function test_PayForServiceForNFT_RoutesToTBA_WhenSet() public {
-        address tba = address(0xBADCAFE);
+        address tba = _collectionAccount(address(nft), tokenId, keccak256("service"));
         nft.setTba(tokenId, tba);
 
         _register(PRICE);
@@ -287,6 +288,18 @@ contract AgentX402ReceiverV2Test is Test {
         assertEq(usdc.balanceOf(collectionCreator), 10_000_000);
         assertEq(usdc.balanceOf(tba),               89_500_000);
         assertEq(usdc.balanceOf(minter),            0);
+    }
+
+    function test_SettlementUsesCurrentOwnerForUnverifiedAccount() public {
+        _register(PRICE);
+        nft.setTba(tokenId, minter);
+        vm.prank(minter);
+        nft.transferFrom(minter, stranger, tokenId);
+        _pay(bytes32(uint256(9)));
+        assertEq(usdc.balanceOf(minter), 0);
+        assertEq(usdc.balanceOf(stranger), 89_500_000);
+        assertEq(usdc.balanceOf(collectionCreator), 10_000_000);
+        assertEq(usdc.balanceOf(treasury), 500_000);
     }
 
     function test_PayForServiceForNFT_EmitsServicePaidForNFT() public {

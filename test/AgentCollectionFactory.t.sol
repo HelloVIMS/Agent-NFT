@@ -4,8 +4,9 @@ pragma solidity ^0.8.20;
 import "forge-std/Test.sol";
 import "../src/AgentCollectionImpl.sol";
 import "../src/AgentCollectionFactory.sol";
+import {CollectionAccountFixture} from "./CollectionAccountFixture.sol";
 
-contract AgentCollectionFactoryTest is Test {
+contract AgentCollectionFactoryTest is CollectionAccountFixture {
 
     /// @dev The next call comes from `c`'s creator (the free mint paths are creator-only).
     function _asCreator(AgentCollectionImpl c) internal {
@@ -433,13 +434,36 @@ contract AgentCollectionFactoryTest is Test {
         
         uint256 agentId = _registerFor(collection, minter, "Agent1", "uri1");
         
-        address tba = address(0x999);
+        address tba = _collectionAccount(collectionAddr, agentId, keccak256("nonzero salt"));
         
         vm.prank(minter);
         collection.setTBAAddress(agentId, tba);
         
         (,address storedTba,,,) = collection.getAgent(agentId);
         assertEq(storedTba, tba);
+        vm.prank(minter);
+        collection.transferFrom(minter, creator1, agentId);
+        assertEq(collection.tbaOf(agentId), tba);
+    }
+
+    function test_OnlyCanonicalAccountForThisTokenCanBind() public {
+        vm.prank(creator1);
+        (, address addr) = factory.createCollection("TBA", "TBA", 100, 1000, 500, "");
+        AgentCollectionImpl c = AgentCollectionImpl(addr);
+        uint256 id = _registerFor(c, minter, "Agent1", "uri1");
+        address correct = _collectionAccount(addr, id, 0);
+        address other = _collectionAccount(addr, id + 1, 0);
+        vm.expectRevert(AgentCollectionImpl.NotOwner.selector);
+        c.setTBAAddress(id, correct);
+        vm.startPrank(minter);
+        vm.expectRevert(AgentCollectionImpl.InvalidAddress.selector);
+        c.setTBAAddress(id, minter);
+        vm.expectRevert(AgentCollectionImpl.InvalidAddress.selector);
+        c.setTBAAddress(id, other);
+        assertEq(c.tbaOf(id), address(0));
+        c.setTBAAddress(id, correct);
+        vm.stopPrank();
+        assertEq(c.tbaOf(id), correct);
     }
     
     function test_CannotSetTBATwice() public {
@@ -450,8 +474,9 @@ contract AgentCollectionFactoryTest is Test {
         
         uint256 agentId = _registerFor(collection, minter, "Agent1", "uri1");
         
+        address tba = _collectionAccount(collectionAddr, agentId, 0);
         vm.startPrank(minter);
-        collection.setTBAAddress(agentId, address(0x999));
+        collection.setTBAAddress(agentId, tba);
         
         vm.expectRevert(AgentCollectionImpl.AlreadySet.selector);
         collection.setTBAAddress(agentId, address(0x888));

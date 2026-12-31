@@ -7,6 +7,10 @@ import {AgentX402Receiver} from "../src/AgentX402Receiver.sol";
 import {AgentServiceStream} from "../src/AgentServiceStream.sol";
 import {AgentCollectionFactory} from "../src/AgentCollectionFactory.sol";
 import {AgentCollectionImpl} from "../src/AgentCollectionImpl.sol";
+import {IERC6551RegistryMinLib, AgentCollectionAtomicLib} from "../src/AgentCollectionAtomicLib.sol";
+import {CollectionAccountDeployment} from "../script/CollectionAccountDeployment.sol";
+
+interface ICollectionAccountOwner { function owner() external view returns (address); }
 
 interface IUSDCStream { function balanceOf(address) external view returns (uint256); }
 interface IIdentityStream { function getAgent(uint256) external view returns (string memory, address, uint256, bool, address, address); }
@@ -24,6 +28,27 @@ contract ServiceStreamFork is Test {
     address constant IDENTITY = 0xfE1ef66Ba95891d3cDf6FB83FE1444Bc3bB9FEeF;
     address constant USDC = 0x036CbD53842c5426634e7929541eC2318f3dCF7e;
     uint256 constant BUYER_PK = uint256(keccak256("stream-fork-buyer"));
+
+    function test_collectionAccountFollowsOwnerOnSepolia() public {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
+        vm.skip(bytes(rpc).length == 0);
+        vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
+        CollectionAccountDeployment.ensureDeployed();
+        address creator = makeAddr("creator");
+        address buyer = makeAddr("buyer");
+        vm.startPrank(creator);
+        (, address col) = FACTORY.createCollection("Test", "TEST", 5, 500, 500, "");
+        uint256 id = AgentCollectionImpl(col).mintAgentWithSVG("Test", "<svg/>", "");
+        address account = IERC6551RegistryMinLib(AgentCollectionAtomicLib.ERC6551_REGISTRY).createAccount(
+            AgentCollectionAtomicLib.TBA_IMPLEMENTATION, keccak256("account"), block.chainid, col, id
+        );
+        assertEq(AgentCollectionAtomicLib.resolveAccount(col, id, account), account);
+        assertEq(ICollectionAccountOwner(account).owner(), creator);
+        AgentCollectionImpl(col).transferFrom(creator, buyer, id);
+        vm.stopPrank();
+        assertEq(ICollectionAccountOwner(account).owner(), buyer);
+    }
 
     function test_rollout() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));

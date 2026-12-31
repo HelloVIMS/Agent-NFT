@@ -617,14 +617,15 @@ contract AgentAccount is IERC165, IERC721Receiver, IERC1155Receiver, IERC1271, R
     /**
      * @notice Returns the token that owns this account
      */
-    function token() public view returns (uint256 chainId, address tokenContract, uint256 tokenId) {
+    function token() public view virtual returns (uint256 chainId, address tokenContract, uint256 tokenId) {
+        return _readToken(45);
+    }
+
+    function _readToken(uint256 offset) internal view returns (uint256, address, uint256) {
         bytes memory footer = new bytes(0x60);
-        
-        // ERC-1167 minimal proxy is 45 bytes (0x2d), immutable args follow
-        assembly {
-            extcodecopy(address(), add(footer, 0x20), 0x2d, 0x60)
+        assembly ("memory-safe") {
+            extcodecopy(address(), add(footer, 0x20), offset, 0x60)
         }
-        
         return abi.decode(footer, (uint256, address, uint256));
     }
     
