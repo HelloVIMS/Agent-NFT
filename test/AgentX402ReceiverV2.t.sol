@@ -134,9 +134,7 @@ contract AgentX402ReceiverV2Test is CollectionAccountFixture {
 
         vm.prank(owner);
         x402.setTokenAllowed(address(usdc), true);
-        // Wire the collection on the receiver via the permissionless self-
-        // registration path. This is the *only* onboarding entrypoint —
-        // there are no admin shortcuts.
+        // Explicit creator onboarding remains supported.
         vm.prank(collectionCreator);
         x402.selfRegisterCollection(address(nft));
 
@@ -204,15 +202,52 @@ contract AgentX402ReceiverV2Test is CollectionAccountFixture {
     }
 
     function test_RegisterServiceForNFT_AdapterNotSetReverts() public {
-        // A fresh, un-onboarded collection has no adapter. A non-registrar
-        // call must revert with AdapterNotSet rather than NotOwner. There is
-        // no admin-clear path anymore; the only way to land in this state is
-        // before a collection has called selfRegisterCollection.
+        // An ordinary holder cannot choose the adapter for other holders.
         MockCollectionNFT fresh = new MockCollectionNFT(collectionCreator, 1000);
         uint256 freshId = fresh.mintTo(minter);
         vm.prank(minter);
         vm.expectRevert(AgentX402Receiver.AdapterNotSet.selector);
         x402.registerServiceForNFT(address(fresh), freshId, SID, address(usdc), PRICE);
+    }
+
+    function test_FirstServiceByCollectionThenAnotherHolder() public {
+        MockCollectionNFT fresh = new MockCollectionNFT(collectionCreator, 1000);
+        address col = address(fresh);
+        uint256 first = fresh.mintTo(minter);
+        uint256 second = fresh.mintTo(stranger);
+        vm.expectEmit(true, true, false, true, address(x402));
+        emit AgentX402Receiver.CollectionAutoRegistered(col, collectionCreator);
+        vm.prank(col);
+        x402.registerServiceForNFT(col, first, SID, address(usdc), PRICE);
+        assertEq(address(x402.nftAdapters(col)), col);
+        assertEq(x402.trustedRegistrarFor(col), col);
+        vm.prank(stranger);
+        x402.registerServiceForNFT(col, second, SID, address(usdc), PRICE + 1);
+        assertEq(x402.getServiceForNFT(col, first, SID).price, PRICE);
+        assertEq(x402.getServiceForNFT(col, second, SID).price, PRICE + 1);
+    }
+
+    function test_FirstServiceRequiresCreatorToOwnTokenForDirectCall() public {
+        MockCollectionNFT fresh = new MockCollectionNFT(collectionCreator, 1000);
+        uint256 id = fresh.mintTo(minter);
+        vm.prank(collectionCreator);
+        vm.expectRevert(AgentX402Receiver.NotOwner.selector);
+        x402.registerServiceForNFT(address(fresh), id, SID, address(usdc), PRICE);
+        assertEq(address(x402.nftAdapters(address(fresh))), address(0));
+        vm.prank(minter);
+        fresh.transferFrom(minter, collectionCreator, id);
+        vm.prank(collectionCreator);
+        x402.registerServiceForNFT(address(fresh), id, SID, address(usdc), PRICE);
+        assertTrue(x402.getServiceForNFT(address(fresh), id, SID).active);
+    }
+
+    function test_ExplicitAdapterClearDoesNotTriggerAutomaticOnboarding() public {
+        vm.prank(owner);
+        x402.setCollectionWiring(address(nft), address(0), address(0));
+        vm.prank(address(nft));
+        vm.expectRevert(AgentX402Receiver.AdapterNotSet.selector);
+        x402.registerServiceForNFT(address(nft), tokenId, SID, address(usdc), PRICE);
+        assertEq(address(x402.nftAdapters(address(nft))), address(0));
     }
 
     function test_RegisterServiceForNFT_TokenNotAllowedReverts() public {

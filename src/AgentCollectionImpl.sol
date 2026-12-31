@@ -1240,8 +1240,8 @@ contract AgentCollectionImpl is
      *         active — mirrors `mintAgent`.
      *
      * @dev    A positive price registers the service on the pinned receiver.
-     *         Onboard the collection via {AgentX402Receiver.selfRegisterCollection}
-     *         first. Registration failure reverts the entire mint.
+     *         The receiver onboards a new collection on its first priced mint.
+     *         Registration failure reverts the entire mint.
      *
      * @param  name_      Agent display name.
      * @param  agentURI   Metadata URI (empty ⇒ generative path uses

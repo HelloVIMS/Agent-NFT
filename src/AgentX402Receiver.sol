@@ -469,7 +469,10 @@ contract AgentX402Receiver is
         // missing the getter naturally reverts here.
         address creator = ICollectionCreatorReadable(nft).collectionCreator();
         if (msg.sender != creator) revert NotCollectionCreator();
+        _onboardCollection(nft, creator);
+    }
 
+    function _onboardCollection(address nft, address creator) private {
         nftAdapters[nft]         = IAgentNFTAdapter(nft);
         trustedRegistrarFor[nft] = nft;
 
@@ -481,6 +484,7 @@ contract AgentX402Receiver is
     ///         or for rotating wiring after a migration.
     function setCollectionWiring(address nft, address adapter, address trustedRegistrar) external onlyOwner {
         if (nft == address(0)) revert ZeroAddress();
+        _manualWiring[nft] = true;
         nftAdapters[nft]         = IAgentNFTAdapter(adapter);
         trustedRegistrarFor[nft] = trustedRegistrar;
         emit CollectionWiringUpdated(nft, adapter, trustedRegistrar);
@@ -496,6 +500,8 @@ contract AgentX402Receiver is
 
     /// @notice Register a priced service for a specific NFT token. Caller
     ///         must be the token owner OR the collection's trusted registrar.
+    /// @dev A collection mint or creator-owned token can initialize its own
+    ///      adapter with the first service. Other holders need prior onboarding.
     function registerServiceForNFT(
         address nft,
         uint256 tokenId,
@@ -503,7 +509,17 @@ contract AgentX402Receiver is
         address token,
         uint256 price
     ) external whenNotPaused {
-        _assertNFTAuth(nft, tokenId);
+        if (address(nftAdapters[nft]) == address(0)) {
+            if (nft == address(0)) revert ZeroAddress();
+            if (_manualWiring[nft] || trustedRegistrarFor[nft] != address(0)) revert AdapterNotSet();
+            address creator = ICollectionCreatorReadable(nft).collectionCreator();
+            if (msg.sender != nft && msg.sender != creator) revert AdapterNotSet();
+            address holder = IAgentNFTAdapter(nft).ownerOf(tokenId);
+            if (holder == address(0) || (msg.sender != nft && msg.sender != holder)) revert NotOwner();
+            _onboardCollection(nft, creator);
+        } else {
+            _assertNFTAuth(nft, tokenId);
+        }
         if (token == address(0)) revert ZeroAddress();
         if (!allowedTokens[token]) revert TokenNotAllowed();
         if (price == 0) revert InvalidPrice();
@@ -746,6 +762,9 @@ contract AgentX402Receiver is
     ///         Sepolia it holds the retired escrow (all released) until
     ///         setServiceStream replaces it.
     IAgentServiceStream public serviceStream;
+    // Appended after the live proxy layout. Explicitly clearing an adapter
+    // must not be undone by the next service registration.
+    mapping(address => bool) private _manualWiring;
 
     event ServiceStreamUpdated(address indexed oldStream, address indexed newStream);
     event ServiceStreamed(address indexed nft, uint256 indexed tokenId, bytes32 indexed serviceId, address payer, address token, uint256 gross, bytes32 streamId);

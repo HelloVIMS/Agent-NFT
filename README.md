@@ -836,7 +836,7 @@ pointing a fresh impl at it via the standard UUPS upgrade flow.
 Two paths now compress what used to take three transactions into one each:
 
 - **Standalone agent mint** — `AgentIdentityRegistry.mintWithFullStack(name, uri, royaltyBps, address(0), tbaSalt, serviceId, token, price)` registers the NFT, deploys the ERC-6551 TBA, and registers an x402 service in a single transaction. The receiver authorises the service-register leg because `msg.sender == trustedAgentRegistry`.
-- **Collection mint** — `AgentCollectionImpl.mintAgentWithFullStack(name, uri, tbaSalt, serviceId, token, price)` does the same for a collection token. Onboarding is permissionless: the collection creator calls `AgentX402Receiver.selfRegisterCollection(coll)` once, after which the receiver treats the collection address as both the `IAgentNFTAdapter` and the trusted registrar for that NFT.
+- **Collection mint** — `AgentCollectionImpl.mintAgentWithFullStack(name, uri, tbaSalt, serviceId, token, price)` creates the account and registers a service when `price > 0`. The updated receiver automatically onboards an unwired collection on its first priced mint or when its creator registers a service for a token they own. Other holders need the creator to call `selfRegisterCollection(coll)` once if the collection is not yet onboarded. Existing adapter settings are preserved. Failed registration rolls back the mint. Until the receiver upgrade is deployed, call `selfRegisterCollection(coll)` before the first priced mint.
 
 In both flows, the service leg is **silently skipped** when any of `serviceId`, `token`, or `price` is zero — callers can use the same selector for "mint only" and "mint + monetize" without branching.
 

@@ -54,8 +54,7 @@ contract ServiceStreamFork is Test {
         assertEq(ICollectionAccountOwner(account).owner(), buyer);
     }
 
-    // Exercise the published proxy and stream without replacing either in
-    // the fork. All balances are deltas because the contracts are shared.
+    // Exercise the published proxy unchanged except in explicit upgrade rehearsals.
     function test_deployedCollectionSettlementAndWithdrawal() public {
         _settleAfterSale(MintPath.ManualAccount);
     }
@@ -64,8 +63,39 @@ contract ServiceStreamFork is Test {
         _settleAfterSale(MintPath.Owner);
     }
 
-    function test_newCollectionAtomicMintAndPostSaleSettlement() public {
+    function test_receiverUpgradeAtomicMintAndPostSaleSettlement() public {
         _settleAfterSale(MintPath.FullStack);
+    }
+
+    function _upgradeReceiver() private {
+        AgentX402Receiver next = new AgentX402Receiver();
+        vm.prank(RECV.owner());
+        RECV.upgradeToAndCall(address(next), "");
+    }
+
+    function test_receiverUpgradeFirstServiceOnCurrentFactory() public {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
+        vm.skip(bytes(rpc).length == 0);
+        vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
+        _upgradeReceiver();
+        address creator = makeAddr("first-service-creator");
+        vm.startPrank(creator);
+        bytes32 sid = keccak256("first-service");
+        (, address atomic) = FACTORY.createCollection("Atomic", "ATM", 5, 500, 500, "");
+        (uint256 first,) = AgentCollectionImpl(atomic).mintAgentWithFullStack(
+            "Atomic", "ipfs://agent", keccak256("first"), sid, USDC, 1_000_000
+        );
+        assertTrue(RECV.getServiceForNFT(atomic, first, sid).active);
+        assertEq(address(RECV.nftAdapters(atomic)), atomic);
+
+        (, address col) = FACTORY.createCollection("First", "ONE", 5, 500, 500, "");
+        uint256 id = AgentCollectionImpl(col).mintAgentWithSVG("First", "<svg/>", "");
+        // Stay within the Go client's 220k transaction limit including calldata.
+        RECV.registerServiceForNFT{gas: 190_000}(col, id, sid, USDC, 1_000_000);
+        assertEq(RECV.getServiceForNFT(col, id, sid).price, 1_000_000);
+        assertEq(RECV.trustedRegistrarFor(col), col);
+        vm.stopPrank();
     }
 
     function _settleAfterSale(MintPath path) private {
@@ -80,6 +110,7 @@ contract ServiceStreamFork is Test {
         bytes32 sid = keccak256("post-sale");
         IERC20 token = IERC20(USDC);
         uint256 price = 1_000_013;
+        if (path == MintPath.FullStack) _upgradeReceiver();
         // Existing factory is immutable. Rehearse the next collection
         // implementation separately against the deployed receiver.
         AgentCollectionFactory factory = path == MintPath.FullStack
@@ -91,15 +122,17 @@ contract ServiceStreamFork is Test {
         uint256 id;
         address recipient = holder;
         if (path == MintPath.FullStack) {
-            vm.expectRevert(AgentX402Receiver.AdapterNotSet.selector);
-            collection.mintAgentWithFullStack("Service", "ipfs://agent", keccak256("sale"), sid, USDC, price);
+            vm.expectRevert(AgentX402Receiver.TokenNotAllowed.selector);
+            collection.mintAgentWithFullStack("Service", "ipfs://agent", keccak256("sale"), sid, col, price);
             assertEq(collection.totalSupply(), 0);
             assertEq(collection.mintedPerWallet(creator), 0);
-            RECV.selfRegisterCollection(col);
+            assertEq(address(RECV.nftAdapters(col)), address(0));
             (id, recipient) = collection.mintAgentWithFullStack(
                 "Service", "ipfs://agent", keccak256("sale"), sid, USDC, price
             );
             assertEq(id, 1);
+            assertEq(address(RECV.nftAdapters(col)), col);
+            assertEq(RECV.trustedRegistrarFor(col), col);
             assertEq(collection.tbaOf(id), recipient);
         } else {
             id = collection.mintAgentWithSVG("Service", "<svg/>", "");
