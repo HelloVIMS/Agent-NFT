@@ -210,6 +210,34 @@ contract JobEscrowTest is Test {
         esc.rule(JOB, toWorker, good);
     }
 
+    function testDeadlineReviewAndTimeoutBoundariesWithOddRemainder() public {
+        fund();
+        vm.prank(payer);
+        esc.release(JOB, 1);
+        vm.warp(deadline);
+        vm.prank(payer);
+        vm.expectRevert(JobEscrow.TooEarly.selector);
+        esc.refund(JOB);
+        vm.prank(worker);
+        esc.deliver(JOB, keccak256("on time"));
+        vm.warp(deadline + WINDOW);
+        vm.expectRevert(JobEscrow.TooEarly.selector);
+        esc.claim(JOB);
+        vm.prank(payer);
+        esc.dispute(JOB);
+        uint256 cutoff = deadline + WINDOW + esc.ARBITER_TIMEOUT();
+        vm.warp(cutoff);
+        vm.expectRevert(JobEscrow.TooEarly.selector);
+        esc.arbiterTimeout(JOB);
+        vm.warp(cutoff + 1);
+        esc.arbiterTimeout(JOB);
+        assertEq(usdc.balanceOf(payer), 950_000_000);
+        assertEq(usdc.balanceOf(worker), 48_750_001);
+        assertEq(usdc.balanceOf(treasury), 1_249_999);
+        assertEq(usdc.balanceOf(arbiter), 0);
+        assertEq(held(), 0);
+    }
+
     function testAnArbiterThatDoesNotRuleIsPassedOver() public {
         fund();
         vm.prank(worker);

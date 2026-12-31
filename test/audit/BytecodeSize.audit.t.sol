@@ -6,6 +6,13 @@ import "forge-std/Test.sol";
 // Production contracts that ship as deployed bytecode.
 import {AgentIdentityRegistry}      from "../../src/AgentIdentityRegistry.sol";
 import {AgentAccount}               from "../../src/AgentAccount.sol";
+import {AgentCollectionAccount}     from "../../src/AgentCollectionAccount.sol";
+import {AgentCurveMarket}           from "../../src/AgentCurveMarket.sol";
+import {AgentServiceStream}         from "../../src/AgentServiceStream.sol";
+import {AgentAuctionHouse}          from "../../src/AgentAuctionHouse.sol";
+import {AgentMarketplace}           from "../../src/AgentMarketplace.sol";
+import {JobEscrow}                  from "../../src/JobEscrow.sol";
+import {ComputePayments}            from "../../src/ComputePayments.sol";
 import {AgentReputationRegistry}    from "../../src/AgentReputationRegistry.sol";
 import {AgentTBARegistry}           from "../../src/AgentTBARegistry.sol";
 import {AgentPaymentRouter}         from "../../src/AgentPaymentRouter.sol";
@@ -116,10 +123,10 @@ contract BytecodeSizeAudit is Test {
         _check("AgentRoyaltyVault.sol:AgentRoyaltyVault", EIP170_CEILING);
     }
 
-    /// @notice Soft check: print the contracts using the most bytecode so
-    /// reviewers see the leaderboard during CI. Always passes.
+    /// @notice Include standalone payment and market contracts in the same
+    /// release-size checks as the core registries.
     function test_dumpSizeLeaderboard() public {
-        string[16] memory names = [
+        string[22] memory names = [
             "AgentIdentityRegistry.sol:AgentIdentityRegistry",
             "AgentAccount.sol:AgentAccount",
             "AgentReputationRegistry.sol:AgentReputationRegistry",
@@ -135,11 +142,16 @@ contract BytecodeSizeAudit is Test {
             "AgentRoyaltySplitter.sol:AgentRoyaltySplitter",
             "AgentRoyaltySplitterFactory.sol:AgentRoyaltySplitterFactory",
             "AgentRoyaltyVault.sol:AgentRoyaltyVault",
-            "AgentIdentityRegistry.sol:AgentIdentityRegistry"
+            "AgentCollectionAccount.sol:AgentCollectionAccount",
+            "AgentCurveMarket.sol:AgentCurveMarket",
+            "AgentServiceStream.sol:AgentServiceStream",
+            "AgentAuctionHouse.sol:AgentAuctionHouse",
+            "AgentMarketplace.sol:AgentMarketplace",
+            "JobEscrow.sol:JobEscrow",
+            "ComputePayments.sol:ComputePayments"
         ];
         for (uint256 i = 0; i < names.length; ++i) {
-            uint256 sz = vm.getDeployedCode(names[i]).length;
-            emit log_named_uint(names[i], sz);
+            uint256 sz = _check(names[i], EIP170_CEILING);
             // Soft floor warning surfaces in -vv output without failing.
             if (sz > SOFT_FLOOR) emit log_named_uint("APPROACHING_CEILING", sz);
         }

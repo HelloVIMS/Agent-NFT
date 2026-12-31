@@ -22,9 +22,18 @@ contract TBARegistryForkTest is Test {
     address constant ENTRYPOINT = 0x0000000071727De22E5E9d8BAf0edAc6f37da032;
     address constant OWNER = 0xE48840eD6678218Bd21dF2671b98bCF23de661b9;
 
+    function _forkSepolia() private {
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
+        if (bytes(rpc).length == 0 && vm.envOr("VIMS_TEST_BASE_SEPOLIA_FORK", false)) {
+            rpc = "https://sepolia.base.org";
+        }
+        vm.skip(bytes(rpc).length == 0);
+        vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
+    }
+
     function test_newAgentsGetCurrentAccounts() public {
-        if (!vm.envOr("VIMS_TEST_BASE_SEPOLIA_FORK", false)) return;
-        vm.createSelectFork("https://sepolia.base.org");
+        _forkSepolia();
         (, address oldTba,,,,) = IIdentityMint(IDENTITY).getAgent(241);
 
         // DeployTBARegistry's two steps, with the identity owner as caller
@@ -54,8 +63,7 @@ contract TBARegistryForkTest is Test {
     // names the agent key and moves the NFT into the agent's own account,
     // after which only that key runs it, and it can hand itself back.
     function test_newAgentGoesSovereign() public {
-        if (!vm.envOr("VIMS_TEST_BASE_SEPOLIA_FORK", false)) return;
-        vm.createSelectFork("https://sepolia.base.org");
+        _forkSepolia();
         vm.startPrank(OWNER);
         AgentTBARegistry tba = new AgentTBARegistry(IDENTITY, ENTRYPOINT);
         IIdentityTBA(IDENTITY).setTrustedTBARegistry(address(tba));

@@ -53,8 +53,9 @@ contract CollectionBeaconUpgradeFork is Test {
 
     function test_BeaconUpgradePreservesEveryLiveCollection() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
-        if (bytes(rpc).length == 0) return;
+        vm.skip(bytes(rpc).length == 0);
         vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
 
         collectionGetters.push(bytes4(keccak256("name()")));
         collectionGetters.push(bytes4(keccak256("symbol()")));

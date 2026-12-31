@@ -30,14 +30,6 @@ contract ReputationV2UpgradeFork is Test {
     uint256 constant AGENT = 241;
     bytes32 SVC = keccak256("vims-e2e-reason");
 
-    bool noFork;
-
-    function setUp() public {
-        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
-        if (bytes(rpc).length == 0) { noFork = true; return; }
-        vm.createSelectFork(rpc);
-    }
-
     function _upgrade() internal {
         address owner = REP.owner();
         vm.startPrank(owner);
@@ -52,7 +44,10 @@ contract ReputationV2UpgradeFork is Test {
     }
 
     function test_UpgradePreservesStateAndRecordsRealHires() public {
-        if (noFork) return;
+        string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
+        vm.skip(bytes(rpc).length == 0);
+        vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
 
         // ── state before ──
         address treasury = RECV.treasury();

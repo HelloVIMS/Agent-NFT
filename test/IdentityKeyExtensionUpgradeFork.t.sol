@@ -17,8 +17,9 @@ contract IdentityKeyExtensionUpgradeFork is Test {
 
     function test_upgradeKeepsKeysAndAddsCollectionAgents() public {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
-        if (bytes(rpc).length == 0) return;
+        vm.skip(bytes(rpc).length == 0);
         vm.createSelectFork(rpc);
+        assertEq(block.chainid, 84532);
 
         bytes memory before = abi.encode(EXT.getKeys(1), EXT.keysStale(1), EXT.boundOwner(1));
         (uint256 aid, uint256 idx, bool bound, bool active, uint96 perms) = EXT.resolveKey(EXT.getKeys(1)[0].pubkey);

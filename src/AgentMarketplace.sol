@@ -299,16 +299,10 @@ contract AgentMarketplace is
     }
 
     /// @notice Bulk-fill multiple open listings in a single tx ("sweep").
-    /// @dev    For ETH listings, msg.value must equal the sum of prices
-    ///         (the UI computes this off-chain via getListing). For ERC-20
-    ///         listings, msg.value MUST be 0 and the buyer must have
-    ///         pre-approved the marketplace for the sum of prices across
-    ///         the payment-token set being swept.
-    ///
-    ///         Mixed payment tokens are allowed — the function dispatches
-    ///         per-listing. This lets the UI sweep a single click across
-    ///         (some ETH listings) + (some USDC listings) provided the
-    ///         buyer has approved each ERC-20 in advance.
+    /// @dev    Mixed currencies are supported. For each listing add its
+    ///         price and its individually rounded buyer fee. Send enough
+    ///         ETH to cover the ETH subtotal (excess is refunded) and
+    ///         approve each ERC-20 subtotal separately.
     function purchaseMany(uint256[] calldata listingIds) external payable nonReentrant {
         uint256 ethConsumed = 0;
         uint256 n = listingIds.length;

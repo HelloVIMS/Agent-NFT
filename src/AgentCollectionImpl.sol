@@ -1239,23 +1239,17 @@ contract AgentCollectionImpl is
      *         registration leg. Reverts if the allowlist phase is still
      *         active — mirrors `mintAgent`.
      *
-     * @dev    For the service leg to land:
-     *           - `linkedX402Receiver` must be set (creator-only setter)
-     *           - the collection must have been onboarded via
-     *             {AgentX402Receiver.selfRegisterCollection}
-     *           - all of (serviceId, token, price) must be non-zero
-     *
-     *         If any precondition fails, the mint still succeeds and the
-     *         service leg is silently skipped — matches the additive
-     *         semantics of {AgentIdentityRegistry.mintWithFullStack}.
+     * @dev    A positive price registers the service on the pinned receiver.
+     *         Onboard the collection via {AgentX402Receiver.selfRegisterCollection}
+     *         first. Registration failure reverts the entire mint.
      *
      * @param  name_      Agent display name.
      * @param  agentURI   Metadata URI (empty ⇒ generative path uses
      *                    `collectionBaseURI + tokenId + .json`).
      * @param  tbaSalt    Salt for the collection's ERC-6551 account.
-     * @param  serviceId  bytes32(0) to skip the service leg.
+     * @param  serviceId  Identifier used for a priced service.
      * @param  token      ERC-20 (must be allowlisted on the receiver).
-     * @param  price      Service price in `token` base units.
+     * @param  price      Service price in `token` base units; zero skips registration.
      * @return agentId    Newly minted token id.
      * @return tba        The deployed or previously created ERC-6551 account.
      */

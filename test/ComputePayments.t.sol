@@ -153,6 +153,35 @@ contract ComputePaymentsTest is Test {
         assertEq(at, 0);
     }
 
+    function testReplacingWithdrawalRestartsDelayAndPreservesOtherCredits() public {
+        vm.prank(payer);
+        pay.requestWithdraw(5_000_000);
+        (, , uint64 first) = pay.accountOf(payer);
+        vm.warp(first - 1);
+        vm.prank(payer);
+        pay.requestWithdraw(2_000_000);
+        (, , uint64 second) = pay.accountOf(payer);
+        assertEq(second, first - 1 + pay.WITHDRAW_DELAY());
+        vm.warp(first);
+        vm.prank(payer);
+        vm.expectRevert(ComputePayments.WithdrawalNotReady.selector);
+        pay.withdraw();
+        bytes memory sig = voucher(payerKey, serverA, 1_000_001);
+        vm.prank(serverA);
+        pay.redeem(payer, CH, 1_000_001, sig);
+        vm.warp(second);
+        vm.prank(payer);
+        pay.withdraw();
+        (uint256 balance, uint256 requested, uint64 at) = pay.accountOf(payer);
+        assertEq(balance, 1_999_999);
+        assertEq(usdc.balanceOf(address(pay)), balance);
+        assertEq(usdc.balanceOf(payer), 7_000_000);
+        assertEq(usdc.balanceOf(treasury), 50_000);
+        assertEq(usdc.balanceOf(serverA), 950_001);
+        assertEq(requested, 0);
+        assertEq(at, 0);
+    }
+
     function testWithdrawCanBeCancelledAndNeedsARequest() public {
         vm.prank(payer);
         vm.expectRevert(ComputePayments.NoWithdrawal.selector);

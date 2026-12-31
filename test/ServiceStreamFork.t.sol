@@ -25,6 +25,8 @@ interface IIdentityStream { function getAgent(uint256) external view returns (st
  *   split, and a guardian's signed cancel refunds the buyer the rest.
  */
 contract ServiceStreamFork is Test {
+    enum MintPath { Owner, ManualAccount, FullStack }
+
     AgentX402Receiver constant RECV = AgentX402Receiver(0xd180DC89270Df505F5d4B7B36e83318f330014A7);
     AgentCollectionFactory constant FACTORY = AgentCollectionFactory(0x0c8b852aA1392076F93E92ed2a19E4ba1cEF0A8a);
     address constant IDENTITY = 0xfE1ef66Ba95891d3cDf6FB83FE1444Bc3bB9FEeF;
@@ -55,14 +57,18 @@ contract ServiceStreamFork is Test {
     // Exercise the published proxy and stream without replacing either in
     // the fork. All balances are deltas because the contracts are shared.
     function test_deployedCollectionSettlementAndWithdrawal() public {
-        _settleAfterSale(true);
+        _settleAfterSale(MintPath.ManualAccount);
     }
 
     function test_deployedOwnerSettlementAfterSale() public {
-        _settleAfterSale(false);
+        _settleAfterSale(MintPath.Owner);
     }
 
-    function _settleAfterSale(bool bind) private {
+    function test_newCollectionAtomicMintAndPostSaleSettlement() public {
+        _settleAfterSale(MintPath.FullStack);
+    }
+
+    function _settleAfterSale(MintPath path) private {
         string memory rpc = vm.envOr("BASE_SEPOLIA_RPC", string(""));
         vm.skip(bytes(rpc).length == 0);
         vm.createSelectFork(rpc);
@@ -74,19 +80,39 @@ contract ServiceStreamFork is Test {
         bytes32 sid = keccak256("post-sale");
         IERC20 token = IERC20(USDC);
         uint256 price = 1_000_013;
+        // Existing factory is immutable. Rehearse the next collection
+        // implementation separately against the deployed receiver.
+        AgentCollectionFactory factory = path == MintPath.FullStack
+            ? new AgentCollectionFactory(address(new AgentCollectionImpl()), RECV.treasury())
+            : FACTORY;
         vm.startPrank(creator);
-        (, address col) = FACTORY.createCollection("Payment", "PAY", 5, 500, 500, "");
-        uint256 id = AgentCollectionImpl(col).mintAgentWithSVG("Service", "<svg/>", "");
+        (, address col) = factory.createCollection("Payment", "PAY", 5, 500, 500, "");
+        AgentCollectionImpl collection = AgentCollectionImpl(col);
+        uint256 id;
         address recipient = holder;
-        if (bind) {
-            recipient = IERC6551RegistryMinLib(AgentCollectionAtomicLib.ERC6551_REGISTRY).createAccount(
-                AgentCollectionAtomicLib.TBA_IMPLEMENTATION, keccak256("sale"), block.chainid, col, id
+        if (path == MintPath.FullStack) {
+            vm.expectRevert(AgentX402Receiver.AdapterNotSet.selector);
+            collection.mintAgentWithFullStack("Service", "ipfs://agent", keccak256("sale"), sid, USDC, price);
+            assertEq(collection.totalSupply(), 0);
+            assertEq(collection.mintedPerWallet(creator), 0);
+            RECV.selfRegisterCollection(col);
+            (id, recipient) = collection.mintAgentWithFullStack(
+                "Service", "ipfs://agent", keccak256("sale"), sid, USDC, price
             );
-            AgentCollectionImpl(col).setTBAAddress(id, recipient);
+            assertEq(id, 1);
+            assertEq(collection.tbaOf(id), recipient);
+        } else {
+            id = collection.mintAgentWithSVG("Service", "<svg/>", "");
+            if (path == MintPath.ManualAccount) {
+                recipient = IERC6551RegistryMinLib(AgentCollectionAtomicLib.ERC6551_REGISTRY).createAccount(
+                    AgentCollectionAtomicLib.TBA_IMPLEMENTATION, keccak256("sale"), block.chainid, col, id
+                );
+                collection.setTBAAddress(id, recipient);
+            }
+            RECV.selfRegisterCollection(col);
+            RECV.registerServiceForNFT(col, id, sid, USDC, price);
         }
-        RECV.selfRegisterCollection(col);
-        RECV.registerServiceForNFT(col, id, sid, USDC, price);
-        AgentCollectionImpl(col).transferFrom(creator, holder, id);
+        collection.transferFrom(creator, holder, id);
         vm.stopPrank();
 
         (uint256 gross, uint256 fee, uint256 royalty, uint256 net) = RECV.quoteSplitForNFT(col, id, sid);
@@ -107,7 +133,7 @@ contract ServiceStreamFork is Test {
         assertEq(token.balanceOf(RECV.treasury()) - treasuryBefore, fee);
         assertEq(token.balanceOf(creator), royalty);
         assertEq(token.balanceOf(recipient), net);
-        if (bind) {
+        if (path != MintPath.Owner) {
             vm.prank(holder);
             AgentCollectionAccount(payable(recipient)).execute(
                 USDC, 0, abi.encodeCall(IERC20.transfer, (holder, net)), 0

@@ -6,6 +6,7 @@ import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "../src/AgentIdentityRegistry.sol";
 import "../src/AgentAuctionHouse.sol";
+import {AgentRoyaltyVault} from "../src/AgentRoyaltyVault.sol";
 
 contract AucUSDC is ERC20 {
     constructor() ERC20("Mock USDC", "mUSDC") {}
@@ -98,6 +99,43 @@ contract AgentAuctionHouseTest is Test {
         // funds drained from the auction house.
         assertGt(seller.balance, sellerBefore, "seller paid");
         assertEq(address(house).balance, 0, "escrow drained");
+    }
+
+    function test_English_USDC_ExtensionAndExactSettlementTime() public {
+        uint64 end = uint64(block.timestamp + 1 hours);
+        vm.prank(seller);
+        uint256 id = house.createEnglishAuction(address(identity), agentId, address(usdc), 1_000_000, 500, end, 60);
+        vm.warp(end - 60);
+        vm.prank(alice);
+        house.bid(id, 1_000_000);
+        assertEq(house.getAuction(id).endTime, end);
+
+        vm.warp(end - 1);
+        vm.prank(bob);
+        house.bid(id, 1_050_001);
+        assertEq(usdc.balanceOf(alice), 1_000_000_000);
+        assertEq(house.getAuction(id).endTime, end + 59);
+        vm.warp(end + 58);
+        vm.expectRevert(AgentAuctionHouse.AuctionStillRunning.selector);
+        house.settleEnglish(id);
+        vm.warp(end + 59);
+        house.settleEnglish(id);
+        assertEq(identity.ownerOf(agentId), bob);
+        assertEq(house.openAuctionOf(address(identity), agentId), 0);
+        assertEq(usdc.balanceOf(address(house)), 0);
+        assertEq(usdc.balanceOf(feeRecv), 26_250);
+        assertEq(usdc.balanceOf(seller), 966_001);
+        assertEq(usdc.balanceOf(bob), 998_949_999);
+
+        // The 5% creator and 0.5% secondary shares arrive together,
+        // separately from the auction fee, before vault deployment.
+        address vault = identity.royaltyVaultAddress(agentId);
+        assertEq(usdc.balanceOf(vault), 57_750);
+        assertEq(identity.deployRoyaltyVault(agentId), vault);
+        AgentRoyaltyVault(payable(vault)).releaseToken(usdc);
+        assertEq(usdc.balanceOf(vault), 0);
+        assertEq(usdc.balanceOf(identity.secondaryTreasury()), 5_250);
+        assertEq(usdc.balanceOf(seller), 1_018_501);
     }
 
     function test_English_AntiSnipe_ExtendsEndTime() public {

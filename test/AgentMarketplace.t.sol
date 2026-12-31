@@ -378,6 +378,36 @@ contract AgentMarketplaceTest is Test {
         assertEq(uint8(s3), uint8(AgentMarketplace.ListingStatus.Sold));
     }
 
+    function test_PurchaseMany_MixedCurrenciesWithBuyerFeesAndRefund() public {
+        vm.prank(admin);
+        market.setProtocolFees(50, 0, feeRecv);
+        vm.startPrank(seller);
+        uint256 second = identity.registerAgent("B", "ipfs://b", 500, address(0));
+        identity.setApprovalForAll(address(market), true);
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = market.createListing(address(identity), agentId, address(usdc), 1_000_013, 0);
+        ids[1] = market.createListing(address(identity), second, address(0), 1 ether, 0);
+        vm.stopPrank();
+
+        vm.startPrank(buyer);
+        usdc.approve(address(market), 1_005_013);
+        market.purchaseMany{value: 2 ether}(ids);
+        vm.stopPrank();
+        assertEq(identity.ownerOf(agentId), buyer);
+        assertEq(identity.ownerOf(second), buyer);
+        assertEq(buyer.balance, 8.995 ether);
+        assertEq(feeRecv.balance, 0.005 ether);
+        assertEq(seller.balance, 10.945 ether);
+        assertEq(identity.royaltyVaultAddress(second).balance, 0.055 ether);
+        assertEq(usdc.balanceOf(buyer), 98_994_987);
+        assertEq(usdc.balanceOf(feeRecv), 5_000);
+        assertEq(usdc.balanceOf(seller), 895_012);
+        assertEq(usdc.balanceOf(identity.royaltyVaultAddress(agentId)), 105_001);
+        assertEq(usdc.allowance(buyer, address(market)), 0);
+        assertEq(usdc.balanceOf(address(market)), 0);
+        assertEq(address(market).balance, 0);
+    }
+
     function test_PurchaseMany_RefundsOverpayment() public {
         vm.startPrank(seller);
         identity.setApprovalForAll(address(market), true);
